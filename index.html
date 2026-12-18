@@ -1,1 +1,180 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>GGSP Ledger v8</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    :root { --bg:#0b1017; --card:#131b26; --ink:#eef3f8; --muted:#93a4b8; --accent:#22c55e; --accent2:#38bdf8; --warn:#f59e0b; --line:#223042; }
+    * { box-sizing:border-box; font-family:system-ui,-apple-system,"Noto Sans Thai",sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--ink); padding:14px 14px 80px; }
+    .wrap { max-width:900px; margin:0 auto; }
+    .grid2,.grid3 { display:grid; gap:10px; margin-bottom:12px; }
+    .grid2 { grid-template-columns:repeat(2,1fr); }
+    .grid3 { grid-template-columns:repeat(3,1fr); }
+    @media (max-width:600px){ .grid2,.grid3{ grid-template-columns:1fr; } }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; margin-bottom:12px; }
+    .locked { background:rgba(148,163,184,.08); border:1px dashed rgba(148,163,184,.45); border-radius:14px; padding:12px; margin-bottom:12px; }
+    .val { font-size:22px; font-weight:800; margin-top:4px; }
+    .pos{color:#4ade80} .warn{color:#fbbf24} .blue{color:#7dd3fc}
+    .sub{font-size:12px;color:var(--muted)}
+    .tabs{display:flex;gap:6px;margin-bottom:12px;overflow-x:auto}
+    .tab{padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--muted);font-weight:700;cursor:pointer}
+    .tab.active{background:var(--accent);color:#052e16;border-color:var(--accent)}
+    input,select,button{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0d141d;color:var(--ink);font-size:14px}
+    button{cursor:pointer;font-weight:700}
+    .btn-go{background:var(--accent);color:#052e16;border:none}
+    .btn-sub{background:var(--accent2);color:#042030;border:none}
+    .row{display:flex;gap:8px;flex-wrap:wrap} .row>*{flex:1;min-width:120px}
+    .item{display:flex;justify-content:space-between;padding:9px 4px;border-bottom:1px solid var(--line)}
+    .hidden{display:none}
+    .chart-box{position:relative;height:230px}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="row" style="align-items:center">
+      <div><b style="font-size:18px">GGSP Ledger v8</b><div class="sub">ออฟกริด · กัน Vault วันที่ 25 (฿1,000) & AIA (฿2,500)</div></div>
+      <div style="flex:0;display:flex;gap:6px">
+        <button class="btn-go" style="width:auto" onclick="sweep25()">หักวันที่ 25</button>
+        <button class="btn-sub" style="width:auto" onclick="exportJson()">Backup</button>
+      </div>
+    </div>
+  </div>
 
+  <div class="grid2">
+    <div class="card"><div class="sub">ยอดเงินใช้จ่ายได้ (TMB + Cash)</div><div class="val pos" id="spendable">฿0</div><div class="sub" id="splitSub"></div></div>
+    <div class="card"><div class="sub">รายรับตั้งต้น / ค้างจ่ายงบ GGSP</div><div class="val warn" id="budgetGap">฿0</div><div class="sub" id="budgetSub"></div></div>
+  </div>
+
+  <div class="locked">
+    <div class="sub" style="margin-bottom:8px"><b>Locked Balance</b> (แยกจากเงินใช้จ่าย)</div>
+    <div class="grid3" style="margin-bottom:0">
+      <div class="card" style="margin:0"><div class="sub">รวมล็อก</div><div class="val" id="lockedAll">฿0</div></div>
+      <div class="card" style="margin:0"><div class="sub">Locked Vault</div><div class="val pos" id="vaultBal">฿0</div></div>
+      <div class="card" style="margin:0"><div class="sub">AIA Account</div><div class="val blue" id="aiaBal">฿0</div></div>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-t="dash">Dashboard</button>
+    <button class="tab" data-t="tx">บันทึกรายการ</button>
+    <button class="tab" data-t="ocr">สแกนสลิป</button>
+  </div>
+
+  <section id="t-dash">
+    <div class="grid2">
+      <div class="card"><div class="chart-box"><canvas id="cBal"></canvas></div></div>
+      <div class="card"><div class="chart-box"><canvas id="cHabit"></canvas></div></div>
+    </div>
+  </section>
+
+  <section id="t-tx" class="hidden">
+    <form class="card" id="fTx">
+      <div class="row">
+        <select id="type"><option value="expense">รายจ่าย</option><option value="income">รายรับ</option><option value="transfer">โอน</option></select>
+        <select id="acc"><option value="acc_tmb">TMB</option><option value="acc_cash">Cash</option><option value="acc_vault">Locked Vault</option><option value="acc_aia">AIA Account</option></select>
+        <select id="habit"><option value="necessary">Necessary (PV/สายไฟ)</option><option value="need">Need</option><option value="want">Want</option></select>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <input id="note" placeholder="รายการ เช่น สาย PV 6sqmm" required />
+        <input id="amt" type="number" step="0.01" placeholder="ยอดบาท" required />
+        <button class="btn-go" type="submit">บันทึก</button>
+      </div>
+    </form>
+    <div class="card" id="list"></div>
+  </section>
+
+  <section id="t-ocr" class="hidden">
+    <div class="card">
+      <button class="btn-sub" onclick="transferAia()">โอน ฿2,500 จาก TMB → AIA</button>
+      <div class="sub" style="margin-top:10px">OCR สลิป</div>
+      <input type="file" accept="image/*" onchange="doOcr(event)" style="margin-top:6px" />
+      <div class="sub" id="ocrMsg" style="margin-top:6px"></div>
+      <input id="ocrAmt" type="number" step="0.01" placeholder="ยอดสลิป" style="margin-top:8px" />
+      <button class="btn-go" style="margin-top:8px" onclick="saveOcr()">บันทึกรายจ่าย AIA</button>
+    </div>
+  </section>
+</div>
+<script>
+const KEY='ggsp_v8_fresh';
+const def=()=>({income:35000,budgetExp:22500,swept:[],tx:[{id:1,type:'income',acc:'acc_tmb',amt:35000,habit:'necessary',note:'รายรับตั้งต้น GGSP',date:today()}]});
+let st=JSON.parse(localStorage.getItem(KEY)||'null')||def();
+let ch={};
+const fmt=n=>'฿'+Number(n||0).toLocaleString('th-TH',{maximumFractionDigits:2});
+function today(){return new Date().toISOString().slice(0,10)}
+function save(){localStorage.setItem(KEY,JSON.stringify(st))}
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active')); b.classList.add('active');
+  ['dash','tx','ocr'].forEach(k=>document.getElementById('t-'+k).classList.toggle('hidden',k!==b.dataset.t));
+  if(b.dataset.t==='dash') draw();
+});
+fTx.onsubmit=e=>{
+  e.preventDefault();
+  const amt=parseFloat(amtEl().value||0); if(!(amt>0))return;
+  st.tx.unshift({id:Date.now(),type:type.value,acc:acc.value,habit:habit.value,note:note.value.trim(),amt,date:today()});
+  save(); note.value=''; amtEl().value=''; render();
+};
+function amtEl(){return document.getElementById('amt')}
+function sweep25(){
+  const ym=today().slice(0,7);
+  if(st.swept.includes(ym)) return alert('เดือนนี้หัก Vault วันที่ 25 แล้ว');
+  st.tx.unshift({id:Date.now(),type:'transfer',from:'acc_tmb',to:'acc_vault',amt:1000,habit:'necessary',note:'Auto Day 25 Vault',date:ym+'-25'});
+  st.swept.push(ym); save(); render();
+}
+function transferAia(){
+  st.tx.unshift({id:Date.now(),type:'transfer',from:'acc_tmb',to:'acc_aia',amt:2500,habit:'need',note:'TMB -> AIA',date:today()});
+  save(); render();
+}
+async function doOcr(e){
+  const f=e.target.files[0]; if(!f)return;
+  ocrMsg.textContent='กำลังอ่านสลิป...';
+  const r=await Tesseract.recognize(f,'tha+eng');
+  const nums=[...(r.data.text||'').matchAll(/(\d{1,3}(?:,\d{3})*(?:\.\d{2}))/g)].map(m=>parseFloat(m[1].replace(/,/g,'')));
+  if(nums.length) ocrAmt.value=Math.max(...nums);
+  ocrMsg.textContent='เสร็จแล้ว ตรวจยอดก่อนบันทึก';
+}
+function saveOcr(){
+  const amt=parseFloat(ocrAmt.value||0); if(!(amt>0))return;
+  st.tx.unshift({id:Date.now(),type:'expense',acc:'acc_aia',habit:'need',note:'[OCR] AIA',amt,date:today()});
+  ocrAmt.value=''; save(); render();
+}
+function exportJson(){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(st,null,2)],{type:'application/json'}));
+  a.download='ggsp-v8-backup.json'; a.click();
+}
+function render(){
+  const b={acc_tmb:0,acc_cash:0,acc_vault:0,acc_aia:0};
+  const h={necessary:0,need:0,want:0};
+  st.tx.forEach(t=>{
+    const a=Number(t.amt||0);
+    if(t.type==='income') b[t.acc]=(b[t.acc]||0)+a;
+    else if(t.type==='expense'){ b[t.acc]=(b[t.acc]||0)-a; h[t.habit||'need']=(h[t.habit||'need']||0)+a; }
+    else { b[t.from||'acc_tmb']=(b[t.from||'acc_tmb']||0)-a; b[t.to||'acc_vault']=(b[t.to||'acc_vault']||0)+a; }
+  });
+  const spend=(b.acc_tmb||0)+(b.acc_cash||0);
+  const locked=(b.acc_vault||0)+(b.acc_aia||0);
+  spendable.textContent=fmt(spend);
+  splitSub.textContent=`TMB ${fmt(b.acc_tmb)} · Cash ${fmt(b.acc_cash)}`;
+  lockedAll.textContent=fmt(locked); vaultBal.textContent=fmt(b.acc_vault); aiaBal.textContent=fmt(b.acc_aia);
+  const rem=st.income-st.budgetExp-3500;
+  budgetGap.textContent=fmt(rem);
+  budgetSub.textContent=`งบ GGSP ฿22,500 + กัน ฿3,500`;
+  list.innerHTML=st.tx.map(t=>`<div class="item"><div><b>${t.note}</b><div class="sub">${t.date} · ${t.type}</div></div><b>${fmt(t.amt)}</b></div>`).join('');
+  draw(b,h);
+}
+function draw(b,h){
+  if(typeof Chart==='undefined')return;
+  Object.values(ch).forEach(x=>x&&x.destroy());
+  const opt={responsive:true,maintainAspectRatio:false,plugins:{legend:{labels:{color:'#cbd5e1'}}}};
+  ch.b=new Chart(cBal,{type:'bar',data:{labels:['TMB','Cash','Vault','AIA'],datasets:[{label:'บาท',data:[b.acc_tmb,b.acc_cash,b.acc_vault,b.acc_aia],backgroundColor:['#38bdf8','#4ade80','#22c55e','#60a5fa']}]},options:opt});
+  ch.h=new Chart(cHabit,{type:'doughnut',data:{labels:['Necessary','Need','Want'],datasets:[{data:[h.necessary,h.need,h.want],backgroundColor:['#22c55e','#f59e0b','#ef4444']}]},options:opt});
+}
+render();
+</script>
+</body>
+</html>
